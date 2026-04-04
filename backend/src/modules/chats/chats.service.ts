@@ -6,7 +6,7 @@ import { CreateChatDto, CreateChatType } from './dto/create-chat.dto';
 export class ChatsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async createChat(currentUserId: string, dto: CreateChatDto) {
+  createChat(currentUserId: string, dto: CreateChatDto) {
     const memberIds = Array.from(new Set([currentUserId, ...dto.memberIds]));
 
     return this.prisma.chat.create({
@@ -15,7 +15,9 @@ export class ChatsService {
         type: dto.type,
         createdBy: currentUserId,
         members: {
-          create: memberIds.map((userId) => ({ userId })),
+          create: memberIds.map((userId) => ({
+            userId,
+          })),
         },
       },
       include: {
@@ -34,7 +36,7 @@ export class ChatsService {
     });
   }
 
-  async getUserChats(currentUserId: string) {
+  getUserChats(currentUserId: string) {
     return this.prisma.chat.findMany({
       where: {
         members: {
