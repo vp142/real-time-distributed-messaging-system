@@ -9,6 +9,7 @@ import {
 } from '@nestjs/websockets';
 import { Logger } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
+import { MessagesService } from '../messages/messages.service';
 
 type JoinChatPayload = {
   chatId: string;
@@ -32,6 +33,8 @@ export class ChatGateway
   server: Server;
 
   private readonly logger = new Logger(ChatGateway.name);
+
+  constructor(private readonly messagesService: MessagesService) {}
 
   handleConnection(client: Socket) {
     this.logger.log(`Client connected: ${client.id}`);
@@ -57,12 +60,20 @@ export class ChatGateway
   }
 
   @SubscribeMessage('send_message')
-  handleSendMessage(@MessageBody() payload: SendMessagePayload) {
+  async handleSendMessage(@MessageBody() payload: SendMessagePayload) {
+    const savedMessage = await this.messagesService.createMessage(
+      payload.senderId,
+      payload.chatId,
+      payload.content,
+    );
+
     const message = {
-      chatId: payload.chatId,
-      senderId: payload.senderId,
-      content: payload.content,
-      createdAt: new Date().toISOString(),
+      id: savedMessage.id,
+      chatId: savedMessage.chatId,
+      senderId: savedMessage.senderId,
+      content: savedMessage.content,
+      createdAt: savedMessage.createdAt,
+      sender: savedMessage.sender,
     };
 
     this.server.to(payload.chatId).emit('new_message', message);
@@ -70,6 +81,7 @@ export class ChatGateway
     return {
       status: 'ok',
       message: 'Message sent successfully',
+      data: message,
     };
   }
 }
