@@ -12,6 +12,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Server, Socket } from 'socket.io';
 import { MessagesService } from '../messages/messages.service';
+import { RedisService } from 'src/redis/redis.service';
 
 type JoinChatPayload = {
   chatId: string;
@@ -49,15 +50,18 @@ export class ChatGateway
   server: Server;
 
   private readonly logger = new Logger(ChatGateway.name);
-  private readonly onlineUsers = new Map<string, number>();
 
   constructor(
     private readonly messagesService: MessagesService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly redisService: RedisService,
   ) {}
 
-  handleConnection(client: AuthenticatedSocket) {
+  // private redis = this.redisService.getClient();
+
+  // 🔐 AUTH + PRESENCE (CONNECT)
+  async handleConnection(client: AuthenticatedSocket) {
     try {
       const token = client.handshake.auth?.token as string | undefined;
 
@@ -81,8 +85,10 @@ export class ChatGateway
         email: payload.email,
       };
 
-      const currentCount = this.onlineUsers.get(payload.sub) ?? 0;
-      this.onlineUsers.set(payload.sub, currentCount + 1);
+      // ✅ REDIS PRESENCE
+      await this.redisService.getClient().sadd('online_users', payload.sub);
+      //  const users = await this.redis.smembers('online_users');
+      // console.log('ONLINE USERS AFTER CONNECT:', users);
 
       this.server.emit('presence_update', {
         userId: payload.sub,
@@ -99,28 +105,36 @@ export class ChatGateway
     }
   }
 
-  handleDisconnect(client: AuthenticatedSocket) {
+  // 🔌 DISCONNECT
+  async handleDisconnect(client: AuthenticatedSocket) {
     const user = client.data.user;
 
     if (user) {
-      const currentCount = this.onlineUsers.get(user.id) ?? 0;
-
-      if (currentCount <= 1) {
-        this.onlineUsers.delete(user.id);
-
-        this.server.emit('presence_update', {
-          userId: user.id,
-          email: user.email,
-          isOnline: false,
-        });
-      } else {
-        this.onlineUsers.set(user.id, currentCount - 1);
-      }
+      // await this.redis.srem('online_users', user.id);
+      await this.redisService.getClient().srem('online_users', user.id);
+      this.server.emit('presence_update', {
+        userId: user.id,
+        email: user.email,
+        isOnline: false,
+      });
     }
 
     this.logger.log(`Client disconnected: ${client.id}`);
   }
 
+  // 📡 GET INITIAL ONLINE USERS
+  @SubscribeMessage('get_online_users')
+  async handleGetOnlineUsers(
+    @ConnectedSocket() client: AuthenticatedSocket,
+  ) {
+    // const users = await this.redis.smembers('online_users');
+    const users = await this.redisService.getClient().smembers('online_users');
+      console.log('SENDING ONLINE USERS:', users);
+
+    client.emit('online_users_list', users);
+  }
+
+  // 🧑‍🤝‍🧑 JOIN CHAT
   @SubscribeMessage('join_chat')
   handleJoinChat(
     @MessageBody() payload: JoinChatPayload,
@@ -133,7 +147,7 @@ export class ChatGateway
     client.join(payload.chatId);
 
     this.logger.log(
-      `Client ${client.id} joined chat ${payload.chatId} as ${client.data.user.email}`,
+      `Client ${client.id} joined chat ${payload.chatId}`,
     );
 
     client.emit('joined_chat', {
@@ -142,6 +156,7 @@ export class ChatGateway
     });
   }
 
+  // ✏️ TYPING
   @SubscribeMessage('typing_start')
   handleTypingStart(
     @MessageBody() payload: TypingPayload,
@@ -176,6 +191,7 @@ export class ChatGateway
     });
   }
 
+  // 💬 SEND MESSAGE
   @SubscribeMessage('send_message')
   async handleSendMessage(
     @MessageBody() payload: SendMessagePayload,
@@ -202,6 +218,7 @@ export class ChatGateway
 
     this.server.to(payload.chatId).emit('new_message', message);
 
+    // stop typing when message sent
     client.to(payload.chatId).emit('user_typing', {
       chatId: payload.chatId,
       userId: client.data.user.id,

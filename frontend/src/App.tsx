@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   connectSocketWithToken,
   disconnectSocket,
   socket,
-} from './socket/socket';
+} from "./socket/socket";
 
 type Message = {
   id?: string;
@@ -47,7 +47,7 @@ type ChatMember = {
 type Chat = {
   id: string;
   name: string | null;
-  type: 'DIRECT' | 'GROUP';
+  type: "DIRECT" | "GROUP";
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -68,15 +68,15 @@ type PresenceEvent = {
   isOnline: boolean;
 };
 
-const STORAGE_TOKEN_KEY = 'rtms_token';
-const STORAGE_USER_KEY = 'rtms_user';
+const STORAGE_TOKEN_KEY = "rtms_token";
+const STORAGE_USER_KEY = "rtms_user";
 
 function App() {
   const [connected, setConnected] = useState(false);
   const [joined, setJoined] = useState(false);
 
   const [token, setToken] = useState<string>(() => {
-    return localStorage.getItem(STORAGE_TOKEN_KEY) ?? '';
+    return localStorage.getItem(STORAGE_TOKEN_KEY) ?? "";
   });
 
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(() => {
@@ -84,24 +84,24 @@ function App() {
     return raw ? (JSON.parse(raw) as CurrentUser) : null;
   });
 
-  const [email, setEmail] = useState('user1@example.com');
-  const [password, setPassword] = useState('password123');
-  const [loginError, setLoginError] = useState('');
+  const [email, setEmail] = useState("user1@example.com");
+  const [password, setPassword] = useState("password123");
+  const [loginError, setLoginError] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
 
-  const [chatId, setChatId] = useState('');
-  const [newDirectUserId, setNewDirectUserId] = useState('');
+  const [chatId, setChatId] = useState("");
+  const [newDirectUserId, setNewDirectUserId] = useState("");
   const [creatingChat, setCreatingChat] = useState(false);
-  const [createChatError, setCreateChatError] = useState('');
+  const [createChatError, setCreateChatError] = useState("");
 
   const [chats, setChats] = useState<Chat[]>([]);
   const [loadingChats, setLoadingChats] = useState(false);
-  const [chatsError, setChatsError] = useState('');
+  const [chatsError, setChatsError] = useState("");
 
-  const [content, setContent] = useState('');
+  const [content, setContent] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [historyError, setHistoryError] = useState('');
+  const [historyError, setHistoryError] = useState("");
 
   const [typingUsers, setTypingUsers] = useState<TypingEvent[]>([]);
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
@@ -118,15 +118,15 @@ function App() {
   );
 
   const getChatDisplayName = (chat: Chat) => {
-    if (chat.type === 'GROUP') {
-      return chat.name || 'Unnamed Group';
+    if (chat.type === "GROUP") {
+      return chat.name || "Unnamed Group";
     }
 
     const otherMember = chat.members.find(
       (member) => member.user.id !== currentUser?.id,
     );
 
-    return otherMember?.user.name || 'Direct Chat';
+    return otherMember?.user.name || "Direct Chat";
   };
 
   useEffect(() => {
@@ -138,19 +138,33 @@ function App() {
     }
 
     const handleConnect = () => {
-      console.log('Connected:', socket.id);
+      console.log("Connected:", socket.id);
       setConnected(true);
 
-      if (chatId.trim()) {
-        socket.emit('join_chat', { chatId });
-      }
+      // initial sync from Redis
+      socket.emit("get_online_users");
     };
 
     const handleDisconnect = () => {
+      console.log("Disconnected");
       setConnected(false);
       setJoined(false);
     };
 
+    socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDisconnect);
+
+    if (!socket.connected) {
+      connectSocketWithToken(token);
+    }
+
+    return () => {
+      socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
+      disconnectSocket();
+    };
+  }, [token]);
+  useEffect(() => {
     const handleNewMessage = (message: Message) => {
       setMessages((prev) => {
         const exists = prev.some(
@@ -188,11 +202,7 @@ function App() {
 
       setTypingUsers((prev) => {
         const others = prev.filter((user) => user.userId !== event.userId);
-
-        if (!event.isTyping) {
-          return others;
-        }
-
+        if (!event.isTyping) return others;
         return [...others, event];
       });
     };
@@ -200,44 +210,38 @@ function App() {
     const handlePresenceUpdate = (event: PresenceEvent) => {
       setOnlineUserIds((prev) => {
         const filtered = prev.filter((id) => id !== event.userId);
-
-        if (!event.isOnline) {
-          return filtered;
-        }
-
+        if (!event.isOnline) return filtered;
         return [...filtered, event.userId];
       });
     };
 
-    socket.on('connect', handleConnect);
-    socket.on('disconnect', handleDisconnect);
-    socket.on('new_message', handleNewMessage);
-    socket.on('joined_chat', handleJoinedChat);
-    socket.on('user_typing', handleUserTyping);
-    socket.on('presence_update', handlePresenceUpdate);
+    const handleOnlineUsersList = (users: string[]) => {
+      setOnlineUserIds(users);
+    };
 
-    connectSocketWithToken(token);
+    socket.on("new_message", handleNewMessage);
+    socket.on("joined_chat", handleJoinedChat);
+    socket.on("user_typing", handleUserTyping);
+    socket.on("presence_update", handlePresenceUpdate);
+    socket.on("online_users_list", handleOnlineUsersList);
 
     return () => {
-      socket.off('connect', handleConnect);
-      socket.off('disconnect', handleDisconnect);
-      socket.off('new_message', handleNewMessage);
-      socket.off('joined_chat', handleJoinedChat);
-      socket.off('user_typing', handleUserTyping);
-      socket.off('presence_update', handlePresenceUpdate);
-      disconnectSocket();
+      socket.off("new_message", handleNewMessage);
+      socket.off("joined_chat", handleJoinedChat);
+      socket.off("user_typing", handleUserTyping);
+      socket.off("presence_update", handlePresenceUpdate);
+      socket.off("online_users_list", handleOnlineUsersList);
     };
-  }, [token, chatId, currentUser?.id]);
-
+  }, [chatId, currentUser?.id]);
   useEffect(() => {
     const loadChats = async () => {
       if (!token) return;
 
       try {
         setLoadingChats(true);
-        setChatsError('');
+        setChatsError("");
 
-        const response = await fetch('http://localhost:3000/chats', {
+        const response = await fetch("http://localhost:3000/chats", {
           headers: {
             Authorization: `Bearer ${token}`,
           },
@@ -254,8 +258,8 @@ function App() {
           setChatId(data[0].id);
         }
       } catch (error) {
-        console.error('Failed to load chats', error);
-        setChatsError('Failed to load chats');
+        console.error("Failed to load chats", error);
+        setChatsError("Failed to load chats");
       } finally {
         setLoadingChats(false);
       }
@@ -270,15 +274,18 @@ function App() {
 
       try {
         setLoadingHistory(true);
-        setHistoryError('');
+        setHistoryError("");
         setJoined(false);
         setTypingUsers([]);
 
-        const response = await fetch(`http://localhost:3000/messages/${chatId}`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
+        const response = await fetch(
+          `http://localhost:3000/messages/${chatId}`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
           },
-        });
+        );
 
         if (!response.ok) {
           throw new Error(`Failed to load messages: ${response.status}`);
@@ -287,12 +294,12 @@ function App() {
         const data: Message[] = await response.json();
         setMessages(data);
 
-        if (socket.connected) {
-          socket.emit('join_chat', { chatId });
-        }
+        // if (socket.connected) {
+        //   socket.emit("join_chat", { chatId });
+        // }
       } catch (error) {
-        console.error('Failed to load messages', error);
-        setHistoryError('Failed to load message history');
+        console.error("Failed to load messages", error);
+        setHistoryError("Failed to load message history");
         setMessages([]);
       } finally {
         setLoadingHistory(false);
@@ -302,15 +309,20 @@ function App() {
     void loadMessages();
   }, [chatId, token]);
 
+  useEffect(() => {
+    if (!socket.connected || !chatId.trim()) return;
+
+    socket.emit("join_chat", { chatId });
+  }, [chatId, connected]);
   const handleLogin = async () => {
     try {
       setLoggingIn(true);
-      setLoginError('');
+      setLoginError("");
 
-      const response = await fetch('http://localhost:3000/auth/login', {
-        method: 'POST',
+      const response = await fetch("http://localhost:3000/auth/login", {
+        method: "POST",
         headers: {
-          'Content-Type': 'application/json',
+          "Content-Type": "application/json",
         },
         body: JSON.stringify({ email, password }),
       });
@@ -327,8 +339,8 @@ function App() {
       localStorage.setItem(STORAGE_TOKEN_KEY, data.accessToken);
       localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(data.user));
     } catch (error) {
-      console.error('Login failed', error);
-      setLoginError('Login failed. Check email/password.');
+      console.error("Login failed", error);
+      setLoginError("Login failed. Check email/password.");
     } finally {
       setLoggingIn(false);
     }
@@ -338,10 +350,10 @@ function App() {
     localStorage.removeItem(STORAGE_TOKEN_KEY);
     localStorage.removeItem(STORAGE_USER_KEY);
 
-    setToken('');
+    setToken("");
     setCurrentUser(null);
     setChats([]);
-    setChatId('');
+    setChatId("");
     setMessages([]);
     setTypingUsers([]);
     setOnlineUserIds([]);
@@ -355,16 +367,16 @@ function App() {
 
     try {
       setCreatingChat(true);
-      setCreateChatError('');
+      setCreateChatError("");
 
-      const response = await fetch('http://localhost:3000/chats', {
-        method: 'POST',
+      const response = await fetch("http://localhost:3000/chats", {
+        method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
+          "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          type: 'DIRECT',
+          type: "DIRECT",
           memberIds: [newDirectUserId],
         }),
       });
@@ -377,10 +389,10 @@ function App() {
 
       setChats((prev) => [newChat, ...prev]);
       setChatId(newChat.id);
-      setNewDirectUserId('');
+      setNewDirectUserId("");
     } catch (error) {
-      console.error('Failed to create chat', error);
-      setCreateChatError('Failed to create chat');
+      console.error("Failed to create chat", error);
+      setCreateChatError("Failed to create chat");
     } finally {
       setCreatingChat(false);
     }
@@ -391,7 +403,7 @@ function App() {
       return;
     }
 
-    socket.emit('join_chat', { chatId });
+    socket.emit("join_chat", { chatId });
   };
 
   const handleTyping = (value: string) => {
@@ -399,14 +411,14 @@ function App() {
 
     if (!socket.connected || !chatId.trim()) return;
 
-    socket.emit('typing_start', { chatId });
+    socket.emit("typing_start", { chatId });
 
     if (typingTimeoutRef.current) {
       window.clearTimeout(typingTimeoutRef.current);
     }
 
     typingTimeoutRef.current = window.setTimeout(() => {
-      socket.emit('typing_stop', { chatId });
+      socket.emit("typing_stop", { chatId });
     }, 1200);
   };
 
@@ -414,7 +426,7 @@ function App() {
     if (!content.trim() || !chatId.trim()) return;
     if (!socket.connected) return;
 
-    socket.emit('send_message', {
+    socket.emit("send_message", {
       chatId,
       content,
     });
@@ -423,83 +435,104 @@ function App() {
       window.clearTimeout(typingTimeoutRef.current);
     }
 
-    socket.emit('typing_stop', { chatId });
-    setContent('');
+    socket.emit("typing_stop", { chatId });
+    setContent("");
   };
 
   return (
-    <div style={{ padding: '2rem', fontFamily: 'Arial' }}>
+    <div style={{ padding: "2rem", fontFamily: "Arial" }}>
       <h1>Real-Time Distributed Messaging System</h1>
 
       {!isAuthenticated ? (
-        <div style={{ marginBottom: '2rem', border: '1px solid #ccc', padding: '1rem' }}>
+        <div
+          style={{
+            marginBottom: "2rem",
+            border: "1px solid #ccc",
+            padding: "1rem",
+          }}
+        >
           <h2>Login</h2>
 
-          <div style={{ marginBottom: '1rem' }}>
+          <div style={{ marginBottom: "1rem" }}>
             <label>Email: </label>
             <input
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              style={{ width: '280px' }}
+              style={{ width: "280px" }}
             />
           </div>
 
-          <div style={{ marginBottom: '1rem' }}>
+          <div style={{ marginBottom: "1rem" }}>
             <label>Password: </label>
             <input
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              style={{ width: '280px' }}
+              style={{ width: "280px" }}
             />
           </div>
 
           <button onClick={handleLogin} disabled={loggingIn}>
-            {loggingIn ? 'Logging in...' : 'Login'}
+            {loggingIn ? "Logging in..." : "Login"}
           </button>
 
           {loginError && (
-            <p style={{ color: 'red', marginTop: '1rem' }}>{loginError}</p>
+            <p style={{ color: "red", marginTop: "1rem" }}>{loginError}</p>
           )}
         </div>
       ) : (
         <>
-          <div style={{ marginBottom: '1rem', border: '1px solid #ccc', padding: '1rem' }}>
+          <div
+            style={{
+              marginBottom: "1rem",
+              border: "1px solid #ccc",
+              padding: "1rem",
+            }}
+          >
             <h2>Current User</h2>
-            <p><strong>Name:</strong> {currentUser?.name}</p>
-            <p><strong>Email:</strong> {currentUser?.email}</p>
-            <p><strong>User ID:</strong> {currentUser?.id}</p>
+            <p>
+              <strong>Name:</strong> {currentUser?.name}
+            </p>
+            <p>
+              <strong>Email:</strong> {currentUser?.email}
+            </p>
+            <p>
+              <strong>User ID:</strong> {currentUser?.id}
+            </p>
             <button onClick={handleLogout}>Logout</button>
           </div>
 
           <div
             style={{
-              display: 'grid',
-              gridTemplateColumns: '320px 1fr',
-              gap: '1rem',
-              alignItems: 'start',
+              display: "grid",
+              gridTemplateColumns: "320px 1fr",
+              gap: "1rem",
+              alignItems: "start",
             }}
           >
-            <div style={{ border: '1px solid #ccc', padding: '1rem' }}>
+            <div style={{ border: "1px solid #ccc", padding: "1rem" }}>
               <h2>Chats</h2>
 
-              <div style={{ marginBottom: '1rem' }}>
-                <strong>Status:</strong>{' '}
-                {loadingChats ? 'Loading...' : chatsError || 'Loaded'}
+              <div style={{ marginBottom: "1rem" }}>
+                <strong>Status:</strong>{" "}
+                {loadingChats ? "Loading..." : chatsError || "Loaded"}
               </div>
 
-              <div style={{ marginBottom: '1rem' }}>
+              <div style={{ marginBottom: "1rem" }}>
                 <input
                   value={newDirectUserId}
                   onChange={(e) => setNewDirectUserId(e.target.value)}
                   placeholder="Enter user ID for direct chat"
-                  style={{ width: '100%', marginBottom: '0.5rem' }}
+                  style={{ width: "100%", marginBottom: "0.5rem" }}
                 />
-                <button onClick={handleCreateDirectChat} disabled={creatingChat}>
-                  {creatingChat ? 'Creating...' : 'Create Direct Chat'}
+                <button
+                  onClick={handleCreateDirectChat}
+                  disabled={creatingChat}
+                >
+                  {creatingChat ? "Creating..." : "Create Direct Chat"}
                 </button>
                 {createChatError && (
-                  <p style={{ color: 'red', marginTop: '0.5rem' }}>
+                  <p style={{ color: "red", marginTop: "0.5rem" }}>
                     {createChatError}
                   </p>
                 )}
@@ -513,19 +546,26 @@ function App() {
                     key={chat.id}
                     onClick={() => setChatId(chat.id)}
                     style={{
-                      border: '1px solid #ccc',
-                      padding: '0.75rem',
-                      marginBottom: '0.5rem',
-                      cursor: 'pointer',
-                      backgroundColor: chat.id === chatId ? '#f0f0f0' : 'white',
+                      border: "1px solid #ccc",
+                      padding: "0.75rem",
+                      marginBottom: "0.5rem",
+                      cursor: "pointer",
+                      backgroundColor: chat.id === chatId ? "#f0f0f0" : "white",
                     }}
                   >
-                    <div><strong>{getChatDisplayName(chat)}</strong></div>
-                    <div><strong>Type:</strong> {chat.type}</div>
-                    <div><strong>Chat ID:</strong> {chat.id}</div>
+                    <div>
+                      <strong>{getChatDisplayName(chat)}</strong>
+                    </div>
+                    <div>
+                      <strong>Type:</strong> {chat.type}
+                    </div>
+                    <div>
+                      <strong>Chat ID:</strong> {chat.id}
+                    </div>
                     {chat.messages?.[0] && (
-                      <div style={{ marginTop: '0.5rem' }}>
-                        <strong>Last message:</strong> {chat.messages[0].content}
+                      <div style={{ marginTop: "0.5rem" }}>
+                        <strong>Last message:</strong>{" "}
+                        {chat.messages[0].content}
                       </div>
                     )}
                   </div>
@@ -533,21 +573,28 @@ function App() {
               </div>
             </div>
 
-            <div style={{ border: '1px solid #ccc', padding: '1rem' }}>
-              <p>Socket status: {connected ? 'Connected' : 'Disconnected'}</p>
-              <p>Room status: {joined ? `Joined ${chatId}` : 'Not joined'}</p>
+            <div style={{ border: "1px solid #ccc", padding: "1rem" }}>
+              <p>Socket status: {connected ? "Connected" : "Disconnected"}</p>
+              <p>Room status: {joined ? `Joined ${chatId}` : "Not joined"}</p>
 
               {selectedChat && (
-                <div style={{ marginBottom: '1rem', padding: '0.75rem', border: '1px solid #ddd' }}>
+                <div
+                  style={{
+                    marginBottom: "1rem",
+                    padding: "0.75rem",
+                    border: "1px solid #ddd",
+                  }}
+                >
                   <h3>Members</h3>
                   {selectedChat.members.map((member) => {
                     const isOnline = onlineUserIds.includes(member.user.id);
 
                     return (
-                      <div key={member.id} style={{ marginBottom: '0.35rem' }}>
-                        <strong>{member.user.name}</strong> ({member.user.email}) —{' '}
-                        <span style={{ color: isOnline ? 'green' : 'gray' }}>
-                          {isOnline ? 'Online' : 'Offline'}
+                      <div key={member.id} style={{ marginBottom: "0.35rem" }}>
+                        <strong>{member.user.name}</strong> ({member.user.email}
+                        ) —{" "}
+                        <span style={{ color: isOnline ? "green" : "gray" }}>
+                          {isOnline ? "Online" : "Offline"}
                         </span>
                       </div>
                     );
@@ -555,38 +602,38 @@ function App() {
                 </div>
               )}
 
-              <div style={{ marginBottom: '1rem' }}>
+              <div style={{ marginBottom: "1rem" }}>
                 <label>Selected Chat ID: </label>
                 <input
                   value={chatId}
                   onChange={(e) => setChatId(e.target.value)}
-                  style={{ marginRight: '1rem', width: '320px' }}
+                  style={{ marginRight: "1rem", width: "320px" }}
                 />
               </div>
 
-              <div style={{ marginBottom: '1rem' }}>
+              <div style={{ marginBottom: "1rem" }}>
                 <button onClick={joinChat}>Join Chat Room</button>
               </div>
 
-              <div style={{ marginBottom: '1rem' }}>
+              <div style={{ marginBottom: "1rem" }}>
                 <input
                   value={content}
                   onChange={(e) => handleTyping(e.target.value)}
                   placeholder="Type message..."
-                  style={{ width: '300px', marginRight: '1rem' }}
+                  style={{ width: "300px", marginRight: "1rem" }}
                 />
                 <button onClick={sendMessage}>Send Message</button>
               </div>
 
               {typingUsers.length > 0 && (
-                <div style={{ marginBottom: '1rem', fontStyle: 'italic' }}>
-                  {typingUsers.map((user) => user.email).join(', ')} typing...
+                <div style={{ marginBottom: "1rem", fontStyle: "italic" }}>
+                  {typingUsers.map((user) => user.email).join(", ")} typing...
                 </div>
               )}
 
-              <div style={{ marginBottom: '1rem' }}>
-                <strong>History status:</strong>{' '}
-                {loadingHistory ? 'Loading...' : historyError || 'Loaded'}
+              <div style={{ marginBottom: "1rem" }}>
+                <strong>History status:</strong>{" "}
+                {loadingHistory ? "Loading..." : historyError || "Loaded"}
               </div>
 
               <div>
@@ -597,16 +644,27 @@ function App() {
                   <div
                     key={msg.id ?? `${msg.createdAt}-${index}`}
                     style={{
-                      border: '1px solid #ccc',
-                      padding: '0.5rem',
-                      marginBottom: '0.5rem',
+                      border: "1px solid #ccc",
+                      padding: "0.5rem",
+                      marginBottom: "0.5rem",
                     }}
                   >
-                    <div><strong>Chat:</strong> {msg.chatId}</div>
-                    <div><strong>Sender ID:</strong> {msg.senderId}</div>
-                    <div><strong>Sender Name:</strong> {msg.sender?.name ?? 'Unknown'}</div>
-                    <div><strong>Message:</strong> {msg.content}</div>
-                    <div><strong>Time:</strong> {msg.createdAt}</div>
+                    <div>
+                      <strong>Chat:</strong> {msg.chatId}
+                    </div>
+                    <div>
+                      <strong>Sender ID:</strong> {msg.senderId}
+                    </div>
+                    <div>
+                      <strong>Sender Name:</strong>{" "}
+                      {msg.sender?.name ?? "Unknown"}
+                    </div>
+                    <div>
+                      <strong>Message:</strong> {msg.content}
+                    </div>
+                    <div>
+                      <strong>Time:</strong> {msg.createdAt}
+                    </div>
                   </div>
                 ))}
               </div>

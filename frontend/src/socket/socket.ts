@@ -1,14 +1,21 @@
-import { io } from 'socket.io-client';
+import { io } from "socket.io-client";
 
-export const socket = io('http://localhost:3000', {
+export const socket = io("http://localhost:3000", {
   autoConnect: false,
 });
 
 export const connectSocketWithToken = (token: string) => {
+  if (!token) return;
+
   socket.auth = { token };
-  socket.connect();
+
+  if (!socket.connected) {
+    socket.connect();
+  }
 };
 
 export const disconnectSocket = () => {
-  socket.disconnect();
+  if (socket.connected) {
+    socket.disconnect();
+  }
 };
