@@ -46,16 +46,24 @@ model ChatMember {
   @@unique([chatId, userId])
 }
 
-model Message {
-  id         String      @id @default(uuid())
-  chatId      String
-  senderId    String
-  content     String
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+enum MessageStatus {
+  PENDING
+  SENT
+  FAILED
+}
 
-  chat        Chat       @relation(fields: [chatId], references: [id], onDelete: Cascade)
-  sender      User       @relation(fields: [senderId], references: [id], onDelete: Cascade)
+model Message {
+  id              String         @id @default(uuid())
+  chatId          String
+  senderId        String
+  content         String
+  status          MessageStatus  @default(SENT)
+  clientMessageId String?        @unique
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  chat            Chat           @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  sender          User           @relation(fields: [senderId], references: [id], onDelete: Cascade)
 }
 
 enum ChatType {

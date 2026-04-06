@@ -5,12 +5,15 @@ import {
   socket,
 } from "./socket/socket";
 
+type MessageStatus = "PENDING" | "SENT" | "FAILED";
 type Message = {
   id?: string;
   chatId: string;
   senderId: string;
   content: string;
   createdAt: string;
+  clientMessageId?: string;
+  status?: MessageStatus;
   sender?: {
     id: string;
     name: string;
@@ -165,18 +168,61 @@ function App() {
     };
   }, [token]);
   useEffect(() => {
+    // const handleNewMessage = (message: Message) => {
+    //   setMessages((prev) => {
+    //     const exists = prev.some(
+    //       (msg) =>
+    //         msg.id === message.id ||
+    //         (msg.createdAt === message.createdAt &&
+    //           msg.senderId === message.senderId &&
+    //           msg.content === message.content),
+    //     );
+
+    //     if (exists) return prev;
+    //     return [...prev, message];
+    //   });
+
+    //   setChats((prev) =>
+    //     prev.map((chat) =>
+    //       chat.id === message.chatId
+    //         ? {
+    //             ...chat,
+    //             messages: [message],
+    //             updatedAt: message.createdAt,
+    //           }
+    //         : chat,
+    //     ),
+    //   );
+    // };
+
     const handleNewMessage = (message: Message) => {
       setMessages((prev) => {
+        const optimisticIndex = prev.findIndex(
+          (msg) =>
+            !!message.clientMessageId &&
+            msg.clientMessageId === message.clientMessageId,
+        );
+
+        if (optimisticIndex !== -1) {
+          const updated = [...prev];
+          updated[optimisticIndex] = {
+            ...message,
+            status: "SENT",
+          };
+          return updated;
+        }
+
         const exists = prev.some(
           (msg) =>
-            msg.id === message.id ||
-            (msg.createdAt === message.createdAt &&
-              msg.senderId === message.senderId &&
-              msg.content === message.content),
+            (msg.id && message.id && msg.id === message.id) ||
+            (!!msg.clientMessageId &&
+              !!message.clientMessageId &&
+              msg.clientMessageId === message.clientMessageId),
         );
 
         if (exists) return prev;
-        return [...prev, message];
+
+        return [...prev, { ...message, status: message.status ?? "SENT" }];
       });
 
       setChats((prev) =>
@@ -191,7 +237,6 @@ function App() {
         ),
       );
     };
-
     const handleJoinedChat = () => {
       setJoined(true);
     };
@@ -422,13 +467,53 @@ function App() {
     }, 1200);
   };
 
+  // const sendMessage = () => {
+  //   if (!content.trim() || !chatId.trim()) return;
+  //   if (!socket.connected) return;
+
+  //   socket.emit("send_message", {
+  //     chatId,
+  //     content,
+  //   });
+
+  //   if (typingTimeoutRef.current) {
+  //     window.clearTimeout(typingTimeoutRef.current);
+  //   }
+
+  //   socket.emit("typing_stop", { chatId });
+  //   setContent("");
+  // };
+  const createClientMessageId = () =>
+    `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
   const sendMessage = () => {
     if (!content.trim() || !chatId.trim()) return;
     if (!socket.connected) return;
+    if (!currentUser) return;
+
+    const trimmedContent = content.trim();
+    const clientMessageId = createClientMessageId();
+
+    const optimisticMessage: Message = {
+      clientMessageId,
+      chatId,
+      senderId: currentUser.id,
+      content: trimmedContent,
+      createdAt: new Date().toISOString(),
+      status: "PENDING",
+      sender: {
+        id: currentUser.id,
+        name: currentUser.name,
+        email: currentUser.email,
+      },
+    };
+
+    setMessages((prev) => [...prev, optimisticMessage]);
 
     socket.emit("send_message", {
       chatId,
-      content,
+      content: trimmedContent,
+      clientMessageId,
     });
 
     if (typingTimeoutRef.current) {
@@ -437,6 +522,16 @@ function App() {
 
     socket.emit("typing_stop", { chatId });
     setContent("");
+
+    window.setTimeout(() => {
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.clientMessageId === clientMessageId && msg.status === "PENDING"
+            ? { ...msg, status: "FAILED" }
+            : msg,
+        ),
+      );
+    }, 8000);
   };
 
   return (
@@ -640,7 +735,7 @@ function App() {
                 <h2>Messages</h2>
                 {messages.length === 0 && <p>No messages yet.</p>}
 
-                {messages.map((msg, index) => (
+                {/* {messages.map((msg, index) => (
                   <div
                     key={msg.id ?? `${msg.createdAt}-${index}`}
                     style={{
@@ -664,6 +759,45 @@ function App() {
                     </div>
                     <div>
                       <strong>Time:</strong> {msg.createdAt}
+                    </div>
+                  </div>
+                ))} */}
+                {messages.map((msg, index) => (
+                  <div
+                    key={
+                      msg.id ??
+                      msg.clientMessageId ??
+                      `${msg.createdAt}-${index}`
+                    }
+                    style={{
+                      border: "1px solid #ccc",
+                      padding: "0.5rem",
+                      marginBottom: "0.5rem",
+                    }}
+                  >
+                    <div>
+                      <strong>Chat:</strong> {msg.chatId}
+                    </div>
+                    <div>
+                      <strong>Sender ID:</strong> {msg.senderId}
+                    </div>
+                    <div>
+                      <strong>Sender Name:</strong>{" "}
+                      {msg.sender?.name ?? "Unknown"}
+                    </div>
+                    <div>
+                      <strong>Message:</strong> {msg.content}
+                    </div>
+                    <div>
+                      <strong>Time:</strong> {msg.createdAt}
+                    </div>
+                    <div>
+                      <strong>Status:</strong>{" "}
+                      {msg.status === "PENDING"
+                        ? "Sending..."
+                        : msg.status === "FAILED"
+                          ? "Failed"
+                          : "Sent"}
                     </div>
                   </div>
                 ))}

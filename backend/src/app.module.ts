@@ -10,6 +10,7 @@ import { UsersModule } from './modules/users/users.module';
 import { WebsocketModule } from './modules/websocket/websocket.module';
 import { ChatsModule } from './modules/chats/chats.module';
 import { MessagesModule } from './modules/messages/messages.module';
+import { KafkaModule } from './kafka/kafka.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { MessagesModule } from './modules/messages/messages.module';
     WebsocketModule,
     ChatsModule,
     MessagesModule,
+    KafkaModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -9,7 +9,12 @@ import { PrismaService } from '../../prisma/prisma.service';
 export class MessagesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async createMessage(currentUserId: string, chatId: string, content: string) {
+  async createMessage(
+    currentUserId: string,
+    chatId: string,
+    content: string,
+    clientMessageId?: string,
+  ) {
     const membership = await this.prisma.chatMember.findUnique({
       where: {
         chatId_userId: {
@@ -28,6 +33,8 @@ export class MessagesService {
         chatId,
         senderId: currentUserId,
         content,
+        status: 'SENT',
+        clientMessageId,
       },
       include: {
         sender: {
