@@ -1,11 +1,39 @@
-node_modules
-dist
-build
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build output
+dist/
+**/dist/
+build/
+**/build/
+coverage/
+**/coverage/
+
+# Environment files
 .env
 .env.*
-coverage
-.DS_Store
+!.env.example
+!**/.env.example
+
+# Runtime-generated files
+uploads/
+**/uploads/
+logs/
+**/logs/
 *.log
-.prisma
-backend/.env
-frontend/.env
+
+# OS / editor files
+.DS_Store
+**/.DS_Store
+__MACOSX/
+.vscode/
+**/.vscode/
+.idea/
+**/.idea/
+*.swp
+*.swo
+*~
+
+# Tooling caches
+.prisma/
