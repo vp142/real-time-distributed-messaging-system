@@ -33,10 +33,12 @@ export class KafkaConsumer implements OnModuleInit {
       eachMessage: async ({ topic, message }) => {
         if (topic !== CHAT_MESSAGE_CREATED_TOPIC || !message.value) return;
 
+        let payload: ChatMessageCreatedEvent | null = null;
+
         try {
-          const payload = JSON.parse(
-            message.value.toString(),
-          ) as ChatMessageCreatedEvent;
+          // Persist the Kafka event first, then fan it back out through Redis so
+          // every websocket instance can deliver the same saved message payload.
+          payload = JSON.parse(message.value.toString()) as ChatMessageCreatedEvent;
           const savedMessage = await this.messagesService.createMessage(
             payload.senderId,
             payload.chatId,
@@ -62,7 +64,12 @@ export class KafkaConsumer implements OnModuleInit {
 
           this.logger.log(`Kafka message processed for chat ${payload.chatId}`);
         } catch (error) {
-          this.logger.error('Failed to process Kafka message', error);
+          this.logger.error(
+            payload
+              ? `Failed to process Kafka message for chat ${payload.chatId} and clientMessageId ${payload.clientMessageId}`
+              : 'Failed to process Kafka message before payload parsing completed',
+            error instanceof Error ? error.stack : String(error),
+          );
         }
       },
     });

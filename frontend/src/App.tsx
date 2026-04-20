@@ -12,6 +12,7 @@ type Message = {
   senderId: string;
   content: string;
   createdAt: string;
+  readAt?: string | null;
   clientMessageId?: string;
   status?: MessageStatus;
   sender?: {
@@ -56,6 +57,9 @@ type Chat = {
   updatedAt: string;
   members: ChatMember[];
   messages?: Message[];
+  _count?: {
+    messages: number;
+  };
 };
 
 type TypingEvent = {
@@ -71,6 +75,13 @@ type PresenceEvent = {
   isOnline: boolean;
 };
 
+type MessagesReadEvent = {
+  chatId: string;
+  readByUserId: string;
+  messageIds: string[];
+  readAt: string;
+};
+
 const STORAGE_TOKEN_KEY = "rtms_token";
 const STORAGE_USER_KEY = "rtms_user";
 
@@ -78,6 +89,7 @@ function App() {
   const [connected, setConnected] = useState(false);
   const [joined, setJoined] = useState(false);
 
+  // Restore the persisted auth session so refreshes do not force a new login.
   const [token, setToken] = useState<string>(() => {
     return localStorage.getItem(STORAGE_TOKEN_KEY) ?? "";
   });
@@ -132,6 +144,7 @@ function App() {
     return otherMember?.user.name || "Direct Chat";
   };
 
+  // Keep the shared socket connection aligned with the current auth token.
   useEffect(() => {
     if (!token) {
       disconnectSocket();
@@ -141,15 +154,11 @@ function App() {
     }
 
     const handleConnect = () => {
-      console.log("Connected:", socket.id);
       setConnected(true);
-
-      // initial sync from Redis
       socket.emit("get_online_users");
     };
 
     const handleDisconnect = () => {
-      console.log("Disconnected");
       setConnected(false);
       setJoined(false);
     };
@@ -159,71 +168,52 @@ function App() {
 
     if (!socket.connected) {
       connectSocketWithToken(token);
+    } else {
+      setConnected(true);
+      socket.emit("get_online_users");
     }
 
     return () => {
       socket.off("connect", handleConnect);
       socket.off("disconnect", handleDisconnect);
-      disconnectSocket();
     };
   }, [token]);
+
+  // Register real-time listeners that keep chat previews, message history,
+  // typing indicators, and read receipts in sync with server events.
   useEffect(() => {
-    // const handleNewMessage = (message: Message) => {
-    //   setMessages((prev) => {
-    //     const exists = prev.some(
-    //       (msg) =>
-    //         msg.id === message.id ||
-    //         (msg.createdAt === message.createdAt &&
-    //           msg.senderId === message.senderId &&
-    //           msg.content === message.content),
-    //     );
-
-    //     if (exists) return prev;
-    //     return [...prev, message];
-    //   });
-
-    //   setChats((prev) =>
-    //     prev.map((chat) =>
-    //       chat.id === message.chatId
-    //         ? {
-    //             ...chat,
-    //             messages: [message],
-    //             updatedAt: message.createdAt,
-    //           }
-    //         : chat,
-    //     ),
-    //   );
-    // };
-
     const handleNewMessage = (message: Message) => {
-      setMessages((prev) => {
-        const optimisticIndex = prev.findIndex(
-          (msg) =>
-            !!message.clientMessageId &&
-            msg.clientMessageId === message.clientMessageId,
-        );
-
-        if (optimisticIndex !== -1) {
-          const updated = [...prev];
-          updated[optimisticIndex] = {
-            ...message,
-            status: "SENT",
-          };
-          return updated;
-        }
-
-        const exists = prev.some(
-          (msg) =>
-            (msg.id && message.id && msg.id === message.id) ||
-            (!!msg.clientMessageId &&
+      if (message.chatId === chatId) {
+        setMessages((prev) => {
+          // Replace the optimistic placeholder once the server confirms it.
+          const optimisticIndex = prev.findIndex(
+            (msg) =>
               !!message.clientMessageId &&
-              msg.clientMessageId === message.clientMessageId),
-        );
+              msg.clientMessageId === message.clientMessageId,
+          );
 
-        if (exists) return prev;
+          if (optimisticIndex !== -1) {
+            const updated = [...prev];
+            updated[optimisticIndex] = {
+              ...message,
+              status: "SENT",
+            };
+            return updated;
+          }
 
-        return [...prev, { ...message, status: message.status ?? "SENT" }];
-      });
+          const exists = prev.some(
+            (msg) =>
+              (msg.id && message.id && msg.id === message.id) ||
+              (!!msg.clientMessageId &&
+                !!message.clientMessageId &&
+                msg.clientMessageId === message.clientMessageId),
+          );
+
+          if (exists) return prev;
+
+          return [...prev, { ...message, status: message.status ?? "SENT" }];
+        });
+      }
 
       setChats((prev) =>
         prev.map((chat) =>
@@ -236,7 +226,12 @@ function App() {
             : chat,
         ),
       );
+
+      if (message.chatId === chatId && message.senderId !== currentUser?.id) {
+        void markChatAsRead(message.chatId);
+      }
     };
+
     const handleJoinedChat = () => {
       setJoined(true);
     };
@@ -264,11 +259,24 @@ function App() {
       setOnlineUserIds(users);
     };
 
+    const handleMessagesRead = (event: MessagesReadEvent) => {
+      if (event.chatId !== chatId) return;
+
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id && event.messageIds.includes(msg.id)
+            ? { ...msg, readAt: event.readAt }
+            : msg,
+        ),
+      );
+    };
+
     socket.on("new_message", handleNewMessage);
     socket.on("joined_chat", handleJoinedChat);
     socket.on("user_typing", handleUserTyping);
     socket.on("presence_update", handlePresenceUpdate);
     socket.on("online_users_list", handleOnlineUsersList);
+    socket.on("messages_read", handleMessagesRead);
 
     return () => {
       socket.off("new_message", handleNewMessage);
@@ -276,43 +284,15 @@ function App() {
       socket.off("user_typing", handleUserTyping);
       socket.off("presence_update", handlePresenceUpdate);
       socket.off("online_users_list", handleOnlineUsersList);
+      socket.off("messages_read", handleMessagesRead);
     };
   }, [chatId, currentUser?.id]);
+
   useEffect(() => {
-    const loadChats = async () => {
-      if (!token) return;
-
-      try {
-        setLoadingChats(true);
-        setChatsError("");
-
-        const response = await fetch("http://localhost:3000/chats", {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
-
-        if (!response.ok) {
-          throw new Error(`Failed to load chats: ${response.status}`);
-        }
-
-        const data: Chat[] = await response.json();
-        setChats(data);
-
-        if (!chatId && data.length > 0) {
-          setChatId(data[0].id);
-        }
-      } catch (error) {
-        console.error("Failed to load chats", error);
-        setChatsError("Failed to load chats");
-      } finally {
-        setLoadingChats(false);
-      }
-    };
-
-    void loadChats();
+    void fetchChats();
   }, [token]);
 
+  // Load the selected chat history and immediately clear unread state for it.
   useEffect(() => {
     const loadMessages = async () => {
       if (!chatId.trim() || !token) return;
@@ -338,12 +318,8 @@ function App() {
 
         const data: Message[] = await response.json();
         setMessages(data);
-
-        // if (socket.connected) {
-        //   socket.emit("join_chat", { chatId });
-        // }
-      } catch (error) {
-        console.error("Failed to load messages", error);
+        await markChatAsRead(chatId);
+      } catch {
         setHistoryError("Failed to load message history");
         setMessages([]);
       } finally {
@@ -359,6 +335,38 @@ function App() {
 
     socket.emit("join_chat", { chatId });
   }, [chatId, connected]);
+
+  // Refresh both the read state and chat list so unread badges stay accurate.
+  const markChatAsRead = async (targetChatId: string) => {
+    if (!token || !targetChatId.trim()) return;
+
+    try {
+      await fetch(`http://localhost:3000/messages/${targetChatId}/read`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      const messagesResponse = await fetch(
+        `http://localhost:3000/messages/${targetChatId}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        },
+      );
+
+      if (messagesResponse.ok && targetChatId === chatId) {
+        const updatedMessages: Message[] = await messagesResponse.json();
+        setMessages(updatedMessages);
+      }
+
+      await fetchChats();
+    } catch (error) {
+      console.error("Failed to mark chat as read", error);
+    }
+  };
   const handleLogin = async () => {
     try {
       setLoggingIn(true);
@@ -383,8 +391,7 @@ function App() {
 
       localStorage.setItem(STORAGE_TOKEN_KEY, data.accessToken);
       localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(data.user));
-    } catch (error) {
-      console.error("Login failed", error);
+    } catch {
       setLoginError("Login failed. Check email/password.");
     } finally {
       setLoggingIn(false);
@@ -404,6 +411,9 @@ function App() {
     setOnlineUserIds([]);
     setJoined(false);
     setConnected(false);
+    if (typingTimeoutRef.current) {
+      window.clearTimeout(typingTimeoutRef.current);
+    }
     disconnectSocket();
   };
 
@@ -429,26 +439,27 @@ function App() {
       if (!response.ok) {
         throw new Error(`Failed to create chat: ${response.status}`);
       }
-
       const newChat: Chat = await response.json();
 
-      setChats((prev) => [newChat, ...prev]);
+      setChats((prev) => {
+        const existingIndex = prev.findIndex((chat) => chat.id === newChat.id);
+
+        if (existingIndex !== -1) {
+          const updated = [...prev];
+          const [existingChat] = updated.splice(existingIndex, 1);
+          return [existingChat, ...updated];
+        }
+
+        return [newChat, ...prev];
+      });
+
       setChatId(newChat.id);
       setNewDirectUserId("");
-    } catch (error) {
-      console.error("Failed to create chat", error);
+    } catch {
       setCreateChatError("Failed to create chat");
     } finally {
       setCreatingChat(false);
     }
-  };
-
-  const joinChat = () => {
-    if (!socket.connected || !chatId.trim()) {
-      return;
-    }
-
-    socket.emit("join_chat", { chatId });
   };
 
   const handleTyping = (value: string) => {
@@ -467,25 +478,44 @@ function App() {
     }, 1200);
   };
 
-  // const sendMessage = () => {
-  //   if (!content.trim() || !chatId.trim()) return;
-  //   if (!socket.connected) return;
+  // Fetch chat metadata separately from message history because the sidebar
+  // needs last-message and unread counts for every chat at once.
+  const fetchChats = async () => {
+    if (!token) return;
 
-  //   socket.emit("send_message", {
-  //     chatId,
-  //     content,
-  //   });
+    try {
+      setLoadingChats(true);
+      setChatsError("");
 
-  //   if (typingTimeoutRef.current) {
-  //     window.clearTimeout(typingTimeoutRef.current);
-  //   }
+      const response = await fetch("http://localhost:3000/chats", {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
 
-  //   socket.emit("typing_stop", { chatId });
-  //   setContent("");
-  // };
+      if (!response.ok) {
+        throw new Error(`Failed to load chats: ${response.status}`);
+      }
+
+      const data: Chat[] = await response.json();
+      setChats(data);
+
+      if (!chatId && data.length > 0) {
+        setChatId(data[0].id);
+      }
+    } catch (error) {
+      console.error("Failed to load chats", error);
+      setChatsError("Failed to load chats");
+    } finally {
+      setLoadingChats(false);
+    }
+  };
+
   const createClientMessageId = () =>
     `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+  // Add a local placeholder first so the UI feels responsive while Kafka
+  // and the websocket pipeline persist and echo the real message back.
   const sendMessage = () => {
     if (!content.trim() || !chatId.trim()) return;
     if (!socket.connected) return;
@@ -527,6 +557,41 @@ function App() {
       setMessages((prev) =>
         prev.map((msg) =>
           msg.clientMessageId === clientMessageId && msg.status === "PENDING"
+            ? { ...msg, status: "FAILED" }
+            : msg,
+        ),
+      );
+    }, 8000);
+  };
+
+  // Retries reuse the existing failed bubble so the conversation does not
+  // accumulate duplicate failed entries while waiting for confirmation.
+  const retryMessage = (message: Message) => {
+    if (!socket.connected) return;
+    if (!message.chatId.trim()) return;
+    if (!currentUser) return;
+
+    const retryClientMessageId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+    setMessages((prev) =>
+      prev.map((msg) =>
+        msg.clientMessageId === message.clientMessageId
+          ? { ...msg, status: "PENDING", clientMessageId: retryClientMessageId }
+          : msg,
+      ),
+    );
+
+    socket.emit("send_message", {
+      chatId: message.chatId,
+      content: message.content,
+      clientMessageId: retryClientMessageId,
+    });
+
+    window.setTimeout(() => {
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.clientMessageId === retryClientMessageId &&
+          msg.status === "PENDING"
             ? { ...msg, status: "FAILED" }
             : msg,
         ),
@@ -663,6 +728,11 @@ function App() {
                         {chat.messages[0].content}
                       </div>
                     )}
+                    {(chat._count?.messages ?? 0) > 0 && (
+                      <div style={{ marginTop: "0.5rem" }}>
+                        <strong>Unread:</strong> {chat._count?.messages}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -701,13 +771,14 @@ function App() {
                 <label>Selected Chat ID: </label>
                 <input
                   value={chatId}
-                  onChange={(e) => setChatId(e.target.value)}
-                  style={{ marginRight: "1rem", width: "320px" }}
+                  readOnly
+                  style={{
+                    marginRight: "1rem",
+                    width: "320px",
+                    backgroundColor: "#f5f5f5",
+                    cursor: "not-allowed",
+                  }}
                 />
-              </div>
-
-              <div style={{ marginBottom: "1rem" }}>
-                <button onClick={joinChat}>Join Chat Room</button>
               </div>
 
               <div style={{ marginBottom: "1rem" }}>
@@ -734,34 +805,6 @@ function App() {
               <div>
                 <h2>Messages</h2>
                 {messages.length === 0 && <p>No messages yet.</p>}
-
-                {/* {messages.map((msg, index) => (
-                  <div
-                    key={msg.id ?? `${msg.createdAt}-${index}`}
-                    style={{
-                      border: "1px solid #ccc",
-                      padding: "0.5rem",
-                      marginBottom: "0.5rem",
-                    }}
-                  >
-                    <div>
-                      <strong>Chat:</strong> {msg.chatId}
-                    </div>
-                    <div>
-                      <strong>Sender ID:</strong> {msg.senderId}
-                    </div>
-                    <div>
-                      <strong>Sender Name:</strong>{" "}
-                      {msg.sender?.name ?? "Unknown"}
-                    </div>
-                    <div>
-                      <strong>Message:</strong> {msg.content}
-                    </div>
-                    <div>
-                      <strong>Time:</strong> {msg.createdAt}
-                    </div>
-                  </div>
-                ))} */}
                 {messages.map((msg, index) => (
                   <div
                     key={
@@ -799,6 +842,21 @@ function App() {
                           ? "Failed"
                           : "Sent"}
                     </div>
+
+                    {msg.status === "FAILED" && (
+                      <button
+                        onClick={() => retryMessage(msg)}
+                        style={{ marginTop: "0.5rem" }}
+                      >
+                        Retry
+                      </button>
+                    )}
+
+                    {msg.senderId === currentUser?.id && (
+                      <div>
+                        <strong>Read:</strong> {msg.readAt ? "Seen" : "Not yet"}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

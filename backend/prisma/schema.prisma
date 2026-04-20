@@ -59,6 +59,7 @@ model Message {
   content         String
   status          MessageStatus  @default(SENT)
   clientMessageId String?        @unique
+  readAt          DateTime?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 

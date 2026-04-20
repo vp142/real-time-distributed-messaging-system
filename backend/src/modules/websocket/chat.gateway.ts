@@ -11,9 +11,9 @@ import { Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Server, Socket } from 'socket.io';
-import { MessagesService } from '../messages/messages.service';
-import { RedisService } from 'src/redis/redis.service';
-import { KafkaService } from 'src/kafka/kafka.service';
+import { RedisService } from '../../redis/redis.service';
+import { KafkaService } from '../../kafka/kafka.service';
+import { ChatsService } from '../chats/chats.service';
 
 type JoinChatPayload = {
   chatId: string;
@@ -52,16 +52,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly logger = new Logger(ChatGateway.name);
 
   constructor(
-    // private readonly messagesService: MessagesService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly redisService: RedisService,
     private readonly kafkaService: KafkaService,
+    private readonly chatsService: ChatsService,
   ) {}
 
-  // private redis = this.redisService.getClient();
-
-  // 🔐 AUTH + PRESENCE (CONNECT)
+  // Authenticate the socket once at connect time and publish presence so the
+  // rest of the app can treat websocket events as user-scoped.
   async handleConnection(client: AuthenticatedSocket) {
     try {
       const token = client.handshake.auth?.token as string | undefined;
@@ -86,10 +85,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         email: payload.email,
       };
 
-      // ✅ REDIS PRESENCE
       await this.redisService.getClient().sadd('online_users', payload.sub);
-      //  const users = await this.redis.smembers('online_users');
-      // console.log('ONLINE USERS AFTER CONNECT:', users);
 
       this.server.emit('presence_update', {
         userId: payload.sub,
@@ -104,12 +100,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  // 🔌 DISCONNECT
   async handleDisconnect(client: AuthenticatedSocket) {
     const user = client.data.user;
 
     if (user) {
-      // await this.redis.srem('online_users', user.id);
       await this.redisService.getClient().srem('online_users', user.id);
       this.server.emit('presence_update', {
         userId: user.id,
@@ -122,6 +116,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   async onModuleInit() {
+    // Redis pub/sub bridges Kafka-driven writes back into websocket rooms.
     await this.redisService.subscribe('chat_messages', (data) => {
       const { chatId, message } = data;
 
@@ -129,19 +124,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
-  // 📡 GET INITIAL ONLINE USERS
   @SubscribeMessage('get_online_users')
   async handleGetOnlineUsers(@ConnectedSocket() client: AuthenticatedSocket) {
-    // const users = await this.redis.smembers('online_users');
     const users = await this.redisService.getClient().smembers('online_users');
-    console.log('SENDING ONLINE USERS:', users);
 
     client.emit('online_users_list', users);
   }
 
-  // 🧑‍🤝‍🧑 JOIN CHAT
   @SubscribeMessage('join_chat')
-  handleJoinChat(
+  async handleJoinChat(
     @MessageBody() payload: JoinChatPayload,
     @ConnectedSocket() client: AuthenticatedSocket,
   ) {
@@ -149,6 +140,20 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       throw new UnauthorizedException('Unauthenticated socket');
     }
 
+    const isMember = await this.chatsService.isUserMemberOfChat(
+      client.data.user.id,
+      payload.chatId,
+    );
+
+    if (!isMember) {
+      client.emit('join_chat_error', {
+        chatId: payload.chatId,
+        message: 'You are not a member of this chat',
+      });
+      return;
+    }
+
+    // Rooms are the delivery boundary for message, typing, and read events.
     client.join(payload.chatId);
 
     this.logger.log(`Client ${client.id} joined chat ${payload.chatId}`);
@@ -159,7 +164,6 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
-  // ✏️ TYPING
   @SubscribeMessage('typing_start')
   handleTypingStart(
     @MessageBody() payload: TypingPayload,
@@ -194,52 +198,6 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
-  // 💬 SEND MESSAGE
-  // @SubscribeMessage('send_message')
-  // async handleSendMessage(
-  //   @MessageBody() payload: SendMessagePayload,
-  //   @ConnectedSocket() client: AuthenticatedSocket,
-  // ) {
-  //   if (!client.data.user) {
-  //     throw new UnauthorizedException('Unauthenticated socket');
-  //   }
-
-  //   const savedMessage = await this.messagesService.createMessage(
-  //     client.data.user.id,
-  //     payload.chatId,
-  //     payload.content,
-  //   );
-
-  //   const message = {
-  //     id: savedMessage.id,
-  //     chatId: savedMessage.chatId,
-  //     senderId: savedMessage.senderId,
-  //     content: savedMessage.content,
-  //     createdAt: savedMessage.createdAt,
-  //     sender: savedMessage.sender,
-  //   };
-
-  //   // this.server.to(payload.chatId).emit('new_message', message);
-  //   await this.redisService.publish('chat_messages', {
-  //     chatId: payload.chatId,
-  //     message,
-  //   });
-
-  //   // stop typing when message sent
-  //   client.to(payload.chatId).emit('user_typing', {
-  //     chatId: payload.chatId,
-  //     userId: client.data.user.id,
-  //     email: client.data.user.email,
-  //     isTyping: false,
-  //   });
-
-  //   return {
-  //     status: 'ok',
-  //     message: 'Message sent successfully',
-  //     data: message,
-  //   };
-
-  // }
   @SubscribeMessage('send_message')
   async handleSendMessage(
     @MessageBody() payload: SendMessagePayload,
@@ -249,6 +207,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       throw new UnauthorizedException('Unauthenticated socket');
     }
 
+    // Kafka makes message writes asynchronous so the socket handler stays thin
+    // and the persistence/delivery pipeline can be retried independently.
     await this.kafkaService.emitMessageCreated({
       senderId: client.data.user.id,
       chatId: payload.chatId,
