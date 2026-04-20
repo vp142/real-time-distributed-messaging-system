@@ -19,6 +19,9 @@ model User {
   createdChats Chat[]       @relation("ChatCreator")
   chatMembers  ChatMember[]
   messages     Message[]
+  deletedMessages Message[] @relation("DeletedMessages")
+  messageReceipts MessageReceipt[]
+  messageReactions MessageReaction[]
 }
 
 model Chat {
@@ -38,6 +41,7 @@ model ChatMember {
   id        String   @id @default(uuid())
   chatId    String
   userId    String
+  role      ChatMemberRole @default(MEMBER)
   joinedAt  DateTime @default(now())
 
   chat      Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)
@@ -56,18 +60,80 @@ model Message {
   id              String         @id @default(uuid())
   chatId          String
   senderId        String
-  content         String
+  content         String         @default("")
   status          MessageStatus  @default(SENT)
   clientMessageId String?        @unique
-  readAt          DateTime?
+  replyToId       String?
+  editedAt        DateTime?
+  deletedAt       DateTime?
+  deletedById     String?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
   chat            Chat           @relation(fields: [chatId], references: [id], onDelete: Cascade)
   sender          User           @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  deletedBy       User?          @relation("DeletedMessages", fields: [deletedById], references: [id], onDelete: SetNull)
+  replyTo         Message?       @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies         Message[]      @relation("MessageReplies")
+  attachments     MessageAttachment[]
+  receipts        MessageReceipt[]
+  reactions       MessageReaction[]
+
+  @@index([chatId, createdAt, id])
 }
 
 enum ChatType {
   DIRECT
   GROUP
+}
+
+enum ChatMemberRole {
+  OWNER
+  MEMBER
+}
+
+model MessageAttachment {
+  id           String   @id @default(uuid())
+  messageId     String
+  fileName      String
+  originalName  String
+  mimeType      String
+  sizeBytes     Int
+  url           String
+  createdAt     DateTime @default(now())
+
+  message       Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+}
+
+model MessageReceipt {
+  id          String   @id @default(uuid())
+  messageId    String
+  userId       String
+  deliveredAt  DateTime?
+  readAt       DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  message      Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId, readAt])
+}
+
+model MessageReaction {
+  id         String   @id @default(uuid())
+  messageId   String
+  userId      String
+  emoji       String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  message     Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId, emoji])
 }

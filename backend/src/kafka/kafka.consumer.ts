@@ -7,8 +7,16 @@ import { CHAT_MESSAGE_CREATED_TOPIC } from './kafka.constants';
 type ChatMessageCreatedEvent = {
   senderId: string;
   chatId: string;
-  content: string;
+  content?: string;
   clientMessageId: string;
+  replyToId?: string;
+  attachments?: Array<{
+    fileName: string;
+    originalName: string;
+    mimeType: string;
+    sizeBytes: number;
+    url: string;
+  }>;
 };
 
 @Injectable()
@@ -42,8 +50,12 @@ export class KafkaConsumer implements OnModuleInit {
           const savedMessage = await this.messagesService.createMessage(
             payload.senderId,
             payload.chatId,
-            payload.content,
-            payload.clientMessageId,
+            {
+              content: payload.content,
+              clientMessageId: payload.clientMessageId,
+              replyToId: payload.replyToId,
+              attachments: payload.attachments,
+            },
           );
 
           const outboundMessage = {
@@ -55,6 +67,11 @@ export class KafkaConsumer implements OnModuleInit {
             sender: savedMessage.sender,
             status: savedMessage.status,
             clientMessageId: savedMessage.clientMessageId,
+            editedAt: savedMessage.editedAt,
+            deletedAt: savedMessage.deletedAt,
+            attachments: savedMessage.attachments,
+            receipts: savedMessage.receipts,
+            replyTo: savedMessage.replyTo,
           };
 
           await this.redisService.publish('chat_messages', {

@@ -7,7 +7,11 @@ import {
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
-import { Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Server, Socket } from 'socket.io';
@@ -19,10 +23,22 @@ type JoinChatPayload = {
   chatId: string;
 };
 
+type LeaveChatPayload = {
+  chatId: string;
+};
+
 type SendMessagePayload = {
   chatId: string;
-  content: string;
+  content?: string;
   clientMessageId: string;
+  replyToId?: string;
+  attachments?: Array<{
+    fileName: string;
+    originalName: string;
+    mimeType: string;
+    sizeBytes: number;
+    url: string;
+  }>;
 };
 
 type TypingPayload = {
@@ -164,6 +180,25 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
+  @SubscribeMessage('leave_chat')
+  handleLeaveChat(
+    @MessageBody() payload: LeaveChatPayload,
+    @ConnectedSocket() client: AuthenticatedSocket,
+  ) {
+    if (!client.data.user) {
+      throw new UnauthorizedException('Unauthenticated socket');
+    }
+
+    client.leave(payload.chatId);
+
+    this.logger.log(`Client ${client.id} left chat ${payload.chatId}`);
+
+    client.emit('left_chat', {
+      chatId: payload.chatId,
+      message: `Left chat ${payload.chatId}`,
+    });
+  }
+
   @SubscribeMessage('typing_start')
   handleTypingStart(
     @MessageBody() payload: TypingPayload,
@@ -207,6 +242,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       throw new UnauthorizedException('Unauthenticated socket');
     }
 
+    if (!payload.clientMessageId?.trim()) {
+      throw new BadRequestException('clientMessageId is required');
+    }
+
     // Kafka makes message writes asynchronous so the socket handler stays thin
     // and the persistence/delivery pipeline can be retried independently.
     await this.kafkaService.emitMessageCreated({
@@ -214,6 +253,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       chatId: payload.chatId,
       content: payload.content,
       clientMessageId: payload.clientMessageId,
+      replyToId: payload.replyToId,
+      attachments: payload.attachments ?? [],
     });
 
     client.to(payload.chatId).emit('user_typing', {
@@ -228,5 +269,28 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       message: 'Message accepted for processing',
       clientMessageId: payload.clientMessageId,
     };
+  }
+
+  emitMessageUpdated(chatId: string, message: unknown) {
+    this.server.to(chatId).emit('message_updated', message);
+  }
+
+  emitMessageDeleted(chatId: string, message: unknown) {
+    this.server.to(chatId).emit('message_deleted', message);
+  }
+
+  emitMessageReactionUpdated(chatId: string, message: unknown) {
+    this.server.to(chatId).emit('message_reaction_updated', message);
+  }
+
+  emitChatUpdated(chatId: string, chat: unknown) {
+    this.server.to(chatId).emit('chat_updated', chat);
+  }
+
+  emitChatMemberRemoved(chatId: string, userId: string) {
+    this.server.to(chatId).emit('chat_member_removed', {
+      chatId,
+      userId,
+    });
   }
 }

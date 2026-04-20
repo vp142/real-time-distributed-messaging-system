@@ -3,6 +3,7 @@ import {
   IsArray,
   IsEnum,
   IsOptional,
+  IsNotEmpty,
   IsString,
   IsUUID,
 } from 'class-validator';
@@ -15,6 +16,7 @@ export enum CreateChatType {
 export class CreateChatDto {
   @IsOptional()
   @IsString()
+  @IsNotEmpty()
   name?: string;
 
   @IsEnum(CreateChatType)

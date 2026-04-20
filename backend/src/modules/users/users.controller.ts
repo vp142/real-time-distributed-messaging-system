@@ -1,4 +1,4 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 
 import { UsersService } from './users.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -30,5 +30,11 @@ export class UsersController {
       createdAt: dbUser.createdAt,
       updatedAt: dbUser.updatedAt,
     };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get()
+  searchUsers(@CurrentUser() user: AuthUser, @Query('q') query = '') {
+    return this.usersService.searchUsers(query, user.id);
   }
 }
