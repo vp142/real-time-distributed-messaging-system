@@ -1,14 +1,8 @@
 # Realtime Distributed Messaging System
 
-A full-stack realtime messaging application built to demonstrate event-driven system design with a modern chat product on top of it.
+This repository is a production-style real-time messaging platform built to demonstrate how a chat product behaves when realtime delivery, asynchronous processing, persistence, and presence are treated as first-class concerns.
 
-The project combines:
-- `NestJS` for the backend API and websocket gateway
-- `PostgreSQL` with `Prisma` for persistence
-- `Kafka` for asynchronous message ingestion
-- `Redis` for presence tracking and pub/sub fanout
-- `Socket.IO` for realtime delivery
-- `React + Vite` for the frontend workspace
+It combines `Socket.IO` for client delivery, `Kafka` for asynchronous message ingestion, `PostgreSQL + Prisma` for persistence, and `Redis` for pub/sub fanout and presence tracking, with a `NestJS` backend and `React + Vite` frontend on top.
 
 ## What This Project Does
 
@@ -23,21 +17,8 @@ This app supports direct and group conversations with a production-style messagi
 - message pagination
 - replies, edits, deletes, and reactions
 - file attachments
-- delivered/read receipt refinement
+- delivered and read receipt tracking
 - in-chat search with jump-to-context
-
-## Architecture
-
-At a high level, the write path works like this:
-
-1. The frontend sends a message over Socket.IO.
-2. The backend gateway accepts the event and publishes it to Kafka.
-3. A Kafka consumer persists the message through Prisma/PostgreSQL.
-4. Redis pub/sub broadcasts the saved message payload.
-5. Socket.IO emits the final saved message to the relevant chat room.
-6. Clients reconcile optimistic UI state with the confirmed message.
-
-Supporting flows such as presence, typing, read receipts, message updates, and reactions are delivered through websocket room events.
 
 ## Tech Stack
 
@@ -60,14 +41,28 @@ Supporting flows such as presence, typing, read receipts, message updates, and r
 - `Docker Compose`
 - `nginx`
 
-## Quick Start
+## Setup
 
 From the repo root:
 
+### 1. Start infrastructure and backend
+
 ```bash
 docker compose up -d --build postgres redis zookeeper kafka backend nginx
+```
+
+### 2. Apply database migrations
+
+Run Prisma inside the backend container so Docker hostnames resolve correctly:
+
+```bash
 docker compose exec backend npx prisma migrate deploy
 docker compose exec backend npx prisma generate
+```
+
+### 3. Start the frontend locally
+
+```bash
 cd frontend
 npm install
 npm run dev
@@ -76,6 +71,19 @@ npm run dev
 Open:
 - frontend: `http://localhost:5173`
 - backend via nginx: `http://localhost:3000`
+
+## Architecture Diagram
+
+![Architecture Diagram](docs/architecture/Architecture.png)
+
+Message delivery follows a single write path:
+
+1. The client sends a message over `Socket.IO`.
+2. The websocket gateway publishes the message event to `Kafka`.
+3. A consumer persists the message through `Prisma` into `PostgreSQL`.
+4. `Redis` pub/sub fans the saved payload back out to interested app nodes.
+5. `Socket.IO` emits the persisted message to chat room subscribers.
+6. The frontend reconciles optimistic UI state with the confirmed saved message.
 
 ## Key Features Implemented
 
@@ -123,36 +131,12 @@ Open:
 └── nginx.conf
 ```
 
-## Running the Project
+## UI Preview
 
-### 1. Start infrastructure and backend
+![Login Screen Placeholder](docs/screenshots/Login-page.png)
+![Chat Workspace Placeholder](docs/screenshots/Dashboard-page.png)
 
-From the repo root:
-
-```bash
-docker compose up -d --build postgres redis zookeeper kafka backend nginx
-```
-
-### 2. Apply database migrations
-
-Run Prisma inside the backend container so Docker hostnames resolve correctly:
-
-```bash
-docker compose exec backend npx prisma migrate deploy
-docker compose exec backend npx prisma generate
-```
-
-### 3. Start the frontend locally
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Open:
-- frontend: `http://localhost:5173`
-- backend via nginx: `http://localhost:3000`
+Replace these placeholder assets with real screenshots before sharing the repository publicly in a portfolio or application.
 
 ## Environment Variables
 
@@ -192,8 +176,8 @@ Then sign in with:
 Recent project checks that pass:
 
 ```bash
+cd backend && npm test -- --runInBand
 cd backend && npm run build
-cd frontend && npm run lint
 cd frontend && npm run build
 ```
 

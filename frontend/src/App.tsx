@@ -11,7 +11,6 @@ import {
   disconnectSocket,
   socket,
 } from "./socket/socket";
-import heroImage from "./assets/hero.png";
 import "./App.css";
 
 type MessageStatus = "PENDING" | "SENT" | "FAILED";
@@ -398,6 +397,7 @@ function App() {
   const typingTimeoutRef = useRef<number | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const loadingOlderMessagesRef = useRef(false);
   const shouldRestoreScrollRef = useRef(false);
   const shouldScrollToBottomRef = useRef(false);
@@ -438,6 +438,19 @@ function App() {
   const selectedChatTitle = selectedChat
     ? getChatDisplayName(selectedChat)
     : FALLBACK_CHAT_PANEL_TITLE;
+
+  useLayoutEffect(() => {
+    const textarea = composerTextareaRef.current;
+
+    if (!textarea) return;
+
+    textarea.style.height = "auto";
+
+    const nextHeight = Math.min(Math.max(textarea.scrollHeight, 40), 80);
+
+    textarea.style.height = `${nextHeight}px`;
+    textarea.style.overflowY = textarea.scrollHeight > 80 ? "auto" : "hidden";
+  }, [content, chatId]);
 
   const isNearBottom = () => {
     const container = messagesContainerRef.current;
@@ -1734,7 +1747,9 @@ function App() {
   };
 
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell ${isAuthenticated ? "app-shell--workspace" : "app-shell--auth"}`}
+    >
       <div className="app-shell__glow app-shell__glow--one" />
       <div className="app-shell__glow app-shell__glow--two" />
       <div className="app-shell__glow app-shell__glow--three" />
@@ -1744,40 +1759,97 @@ function App() {
           <section className="auth-hero">
             <div className="auth-hero__badge">Realtime distributed messaging</div>
             <h1 className="auth-hero__title">
-              Modern chat, event-driven delivery, and live collaboration in one app.
+              Real-time chat with durable delivery, room presence, and asynchronous persistence.
             </h1>
             <p className="auth-hero__copy">
-              Log in to explore direct chats, group management, replies,
-              attachments, delivery receipts, and in-chat search.
+              Explore a messaging workspace powered by Socket.IO delivery, Kafka ingestion, PostgreSQL history, and Redis fanout.
             </p>
             <div className="auth-hero__stats">
               <div className="auth-stat">
+                <span className="auth-stat__value">Socket.IO</span>
+                <span className="auth-stat__label">Live room-based delivery</span>
+              </div>
+              <div className="auth-stat">
                 <span className="auth-stat__value">Kafka</span>
-                <span className="auth-stat__label">Async message pipeline</span>
+                <span className="auth-stat__label">Asynchronous ingestion</span>
               </div>
               <div className="auth-stat">
                 <span className="auth-stat__value">Redis</span>
                 <span className="auth-stat__label">Presence and fanout</span>
               </div>
-              <div className="auth-stat">
-                <span className="auth-stat__value">Search</span>
-                <span className="auth-stat__label">Context-aware navigation</span>
-              </div>
             </div>
-            <div className="auth-hero__image-wrap">
-              <img
-                className="auth-hero__image"
-                src={heroImage}
-                alt="Messaging dashboard preview"
-              />
+            <div className="auth-hero__visual">
+              <div className="auth-flow-card">
+                <div className="auth-flow-card__header">
+                  <strong>Delivery path</strong>
+                  <span>Optimistic send to persisted room update</span>
+                </div>
+                <div className="auth-flow">
+                  <div className="auth-flow__node">
+                    <span className="auth-flow__dot" />
+                    <strong>Client</strong>
+                    <span>Socket event</span>
+                  </div>
+                  <div className="auth-flow__line" />
+                  <div className="auth-flow__node">
+                    <span className="auth-flow__dot auth-flow__dot--bright" />
+                    <strong>Gateway</strong>
+                    <span>JWT room auth</span>
+                  </div>
+                  <div className="auth-flow__line" />
+                  <div className="auth-flow__node">
+                    <span className="auth-flow__dot auth-flow__dot--amber" />
+                    <strong>Kafka</strong>
+                    <span>Queued write</span>
+                  </div>
+                  <div className="auth-flow__line" />
+                  <div className="auth-flow__node">
+                    <span className="auth-flow__dot auth-flow__dot--soft" />
+                    <strong>Redis</strong>
+                    <span>Fanout + presence</span>
+                  </div>
+                </div>
+                <div className="auth-flow-card__footer">
+                  <span className="auth-flow-badge">Delivery receipts</span>
+                  <span className="auth-flow-badge">Typing state</span>
+                  <span className="auth-flow-badge">Searchable history</span>
+                </div>
+              </div>
+
+              <div className="auth-preview-card">
+                <div className="auth-preview-card__header">
+                  <div>
+                    <span className="auth-preview-card__eyebrow">Workspace preview</span>
+                    <strong>Message lifecycle</strong>
+                  </div>
+                  <span className="auth-preview-card__status">Live</span>
+                </div>
+                <div className="auth-preview-thread">
+                  <div className="auth-preview-thread__item">
+                    <span className="auth-preview-thread__author">Client</span>
+                    <p>Uploading design notes and sending to product-room…</p>
+                    <span className="auth-preview-thread__meta">Queued • optimistic</span>
+                  </div>
+                  <div className="auth-preview-thread__item auth-preview-thread__item--accent">
+                    <span className="auth-preview-thread__author">Pipeline</span>
+                    <p>Kafka accepted the write. Redis fanout delivered the persisted message.</p>
+                    <span className="auth-preview-thread__meta">Persisted • room update</span>
+                  </div>
+                  <div className="auth-preview-thread__item">
+                    <span className="auth-preview-thread__author">Workspace</span>
+                    <p>Conversation history, reactions, replies, and read state stay in sync.</p>
+                    <span className="auth-preview-thread__meta">Search ready • receipts active</span>
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
 
           <section className="auth-card">
             <div className="auth-card__header">
-              <span className="auth-card__eyebrow">Access Console</span>
+              <span className="auth-card__eyebrow">Demo Access</span>
               <h2>Sign in</h2>
-              <p>Use one of the seeded demo accounts or your own registered user.</p>
+              <p>Use a seeded demo account or a registered user to enter the messaging workspace.</p>
             </div>
 
             <div className="auth-card__field">
@@ -1812,6 +1884,10 @@ function App() {
             </button>
 
             {loginError && <p className="feedback feedback--error">{loginError}</p>}
+            <p className="auth-card__note">
+              Demo workspace includes direct chats, groups, replies, attachments,
+              reactions, read receipts, and in-chat search.
+            </p>
           </section>
         </div>
       ) : (
@@ -1835,16 +1911,16 @@ function App() {
               <div className="brand-mark">RT</div>
               <div>
                 <p className="topbar__eyebrow">Realtime messaging workspace</p>
-                <h1>Distributed Chat Console</h1>
+                <h1>Distributed Chat Workspace</h1>
               </div>
             </div>
 
             <div className="topbar__meta">
               <span className={`status-pill ${connected ? "status-pill--online" : ""}`}>
-                {connected ? "Socket connected" : "Socket disconnected"}
+                {connected ? "Socket live" : "Socket offline"}
               </span>
               <span className={`status-pill ${joined ? "status-pill--room" : ""}`}>
-                {joined ? "Room joined" : "Room idle"}
+                {joined ? "Room active" : "Room idle"}
               </span>
               <div className="user-chip">
                 <div className="user-chip__avatar">
@@ -2046,30 +2122,47 @@ function App() {
                 <div>
                   <span className="section-heading__eyebrow">Conversation</span>
                   <h2>{selectedChatTitle}</h2>
+                  {selectedChat && (
+                    <div className="chat-panel__facts">
+                      <span className="chat-panel__fact">
+                        {selectedChat.type === "GROUP"
+                          ? `${selectedChat.members.length} members`
+                          : "Direct chat"}
+                      </span>
+                      <span className="chat-panel__fact">
+                        {loadingHistory ? "Syncing history" : "Live history ready"}
+                      </span>
+                    </div>
+                  )}
                   <p className="chat-panel__subtext">
                     {selectedChat
-                      ? `${selectedChat.type} chat • ${selectedChat.id.slice(0, 12)}`
+                      ? selectedChat.type === "GROUP"
+                        ? "Shared conversation with live delivery, replies, search, and receipts."
+                        : "One-to-one conversation with realtime delivery, search, and read state."
                       : "Choose a chat from the sidebar to start messaging."}
                   </p>
                 </div>
 
                 {selectedChat && (
                   <div className="chat-search">
-                    <input
-                      className="input"
-                      value={messageSearchQuery}
-                      onChange={(event) => setMessageSearchQuery(event.target.value)}
-                      placeholder="Search this chat"
-                    />
-                    <span className="chat-search__meta">
-                      {searchingMessages
-                        ? "Searching..."
-                        : messageSearchQuery.trim()
-                          ? `${messageSearchResults.length} results`
-                          : "Search"}
-                    </span>
+                    <span className="chat-search__label">Search messages</span>
+                    <div className="chat-search__bar">
+                      <input
+                        className="input"
+                        value={messageSearchQuery}
+                        onChange={(event) => setMessageSearchQuery(event.target.value)}
+                        placeholder="Search this conversation"
+                      />
+                      <span className="chat-search__meta">
+                        {searchingMessages
+                          ? "Searching..."
+                          : messageSearchQuery.trim()
+                            ? `${messageSearchResults.length} results`
+                            : "Ready"}
+                      </span>
+                    </div>
                     <span className="status-pill status-pill--muted">
-                      {loadingHistory ? "Syncing history" : "History ready"}
+                      {loadingHistory ? "History syncing" : "History ready"}
                     </span>
                   </div>
                 )}
@@ -2077,8 +2170,16 @@ function App() {
 
               {selectedChat ? (
                 <>
-                  {messageSearchQuery.trim() && (
+                    {messageSearchQuery.trim() && (
                     <div className="search-panel">
+                      <div className="search-panel__header">
+                        <strong>Search results</strong>
+                        <span>
+                          {searchingMessages
+                            ? "Searching..."
+                            : `${messageSearchResults.length} matched`}
+                        </span>
+                      </div>
                       {messageSearchError && (
                         <p className="feedback feedback--error">{messageSearchError}</p>
                       )}
@@ -2296,6 +2397,15 @@ function App() {
                             data-message-id={message.id}
                             className={`message-row ${isMine ? "message-row--mine" : ""} ${isGroupedWithPrevious ? "message-row--grouped" : ""} ${focusedMessageId === message.id ? "message-row--focused" : ""}`}
                           >
+                            {!isMine && (
+                              <div
+                                className={`message-row__avatar ${isGroupedWithPrevious ? "message-row__avatar--placeholder" : ""}`}
+                              >
+                                {!isGroupedWithPrevious
+                                  ? getInitials(message.sender?.name ?? "Unknown")
+                                  : null}
+                              </div>
+                            )}
                             <div
                               className={`message-bubble ${isMine ? "message-bubble--mine" : ""} ${message.status === "FAILED" ? "message-bubble--failed" : ""}`}
                             >
@@ -2568,6 +2678,7 @@ function App() {
 
                     <div className="composer__controls">
                       <textarea
+                        ref={composerTextareaRef}
                         className="input composer__input composer__textarea"
                         value={content}
                         onChange={(event) => handleTyping(event.target.value)}
@@ -2583,13 +2694,18 @@ function App() {
                         className="button button--primary"
                         onClick={() => void sendMessage()}
                         disabled={sendingMessage || uploadingAttachments}
-                      >
-                        {uploadingAttachments
-                          ? "Uploading..."
+                        >
+                          {uploadingAttachments
+                            ? "Uploading..."
                           : sendingMessage
                             ? "Sending..."
                             : "Send"}
                       </button>
+                    </div>
+
+                    <div className="composer__footer">
+                      <span>Enter sends</span>
+                      <span>Shift + Enter adds a line</span>
                     </div>
                   </div>
                 </>
